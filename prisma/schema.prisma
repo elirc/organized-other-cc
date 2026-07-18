@@ -1,0 +1,626 @@
+// ============================================================================
+// CMS/Blog Platform - Prisma Schema
+// PostgreSQL provider with 22 data models
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum Role {
+  ADMIN
+  EDITOR
+  AUTHOR
+  CONTRIBUTOR
+  SUBSCRIBER
+}
+
+enum PostStatus {
+  DRAFT
+  IN_REVIEW
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CommentStatus {
+  PENDING
+  APPROVED
+  SPAM
+  TRASH
+}
+
+enum SubscriberStatus {
+  ACTIVE
+  UNSUBSCRIBED
+  BOUNCED
+}
+
+enum NewsletterStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+}
+
+enum SendStatus {
+  PENDING
+  SENT
+  OPENED
+  CLICKED
+  BOUNCED
+  FAILED
+}
+
+enum BlockType {
+  REUSABLE_BLOCK
+  PAGE_TEMPLATE
+}
+
+// ============================================================================
+// 1. Site
+// ============================================================================
+
+model Site {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  domain      String?
+  description String?
+  logoUrl     String?
+  faviconUrl  String?
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  posts        Post[]
+  categories   Category[]
+  tags         Tag[]
+  pages        Block[]
+  mediaAssets  MediaAsset[]
+  mediaFolders MediaFolder[]
+  subscribers  Subscriber[]
+  apiKeys      APIKey[]
+  userRoles    UserRole[]
+  newsletters  Newsletter[]
+  pageViews    PageView[]
+  seoConfig    SEOConfig?
+  redirects    Redirect[]
+
+  @@index([slug])
+  @@index([domain])
+}
+
+// ============================================================================
+// 2. User
+// ============================================================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  avatarUrl    String?
+  passwordHash String
+  bio          String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  userRoles             UserRole[]
+  posts                 Post[]             @relation("PostAuthor")
+  comments              Comment[]
+  postRevisions         PostRevision[]
+  mediaAssets           MediaAsset[]
+  commentModerationLogs CommentModerationLog[]
+
+  @@index([email])
+}
+
+// ============================================================================
+// 3. UserRole
+// ============================================================================
+
+model UserRole {
+  id        String   @id @default(cuid())
+  userId    String
+  siteId    String
+  role      Role
+  createdAt DateTime @default(now())
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, siteId, role])
+  @@index([userId])
+  @@index([siteId])
+  @@index([role])
+}
+
+// ============================================================================
+// 4. Post
+// ============================================================================
+
+model Post {
+  id              String     @id @default(cuid())
+  siteId          String
+  authorId        String
+  title           String
+  slug            String
+  excerpt         String?
+  content         Json
+  featuredImageId String?
+  status          PostStatus @default(DRAFT)
+  publishedAt     DateTime?
+  scheduledAt     DateTime?
+  readingTime     Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  // Relations
+  site           Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  author         User           @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  featuredImage  MediaAsset?    @relation("PostFeaturedImage", fields: [featuredImageId], references: [id], onDelete: SetNull)
+  postRevisions  PostRevision[]
+  postTags       PostTag[]
+  postCategories PostCategory[]
+  comments       Comment[]
+  postMeta       PostMeta[]
+  newsletters    Newsletter[]
+  pageViews      PageView[]
+
+  @@unique([siteId, slug])
+  @@index([siteId])
+  @@index([authorId])
+  @@index([status])
+  @@index([publishedAt])
+  @@index([scheduledAt])
+  @@index([siteId, status])
+  @@index([siteId, status, publishedAt])
+  @@index([siteId, slug])
+}
+
+// ============================================================================
+// 5. PostRevision
+// ============================================================================
+
+model PostRevision {
+  id             String   @id @default(cuid())
+  postId         String
+  authorId       String
+  content        Json
+  title          String
+  excerpt        String?
+  revisionNumber Int
+  createdAt      DateTime @default(now())
+
+  // Relations
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, revisionNumber])
+  @@index([postId])
+  @@index([authorId])
+}
+
+// ============================================================================
+// 6. PostMeta
+// ============================================================================
+
+model PostMeta {
+  id     String @id @default(cuid())
+  postId String
+  key    String
+  value  String
+
+  // Relations
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, key])
+  @@index([postId])
+  @@index([key])
+}
+
+// ============================================================================
+// 7. Block
+// ============================================================================
+
+model Block {
+  id          String    @id @default(cuid())
+  siteId      String
+  name        String
+  slug        String
+  description String?
+  content     Json
+  type        BlockType
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, slug])
+  @@index([siteId])
+  @@index([type])
+  @@index([siteId, type])
+}
+
+// ============================================================================
+// 8. Category
+// ============================================================================
+
+model Category {
+  id          String   @id @default(cuid())
+  siteId      String
+  parentId    String?
+  name        String
+  slug        String
+  description String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  site           Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  parent         Category?      @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Category[]     @relation("CategoryTree")
+  postCategories PostCategory[]
+
+  @@unique([siteId, slug])
+  @@index([siteId])
+  @@index([parentId])
+  @@index([siteId, slug])
+  @@index([sortOrder])
+}
+
+// ============================================================================
+// 9. Tag
+// ============================================================================
+
+model Tag {
+  id        String   @id @default(cuid())
+  siteId    String
+  name      String
+  slug      String
+  createdAt DateTime @default(now())
+
+  // Relations
+  site     Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  postTags PostTag[]
+
+  @@unique([siteId, slug])
+  @@index([siteId])
+  @@index([siteId, slug])
+}
+
+// ============================================================================
+// 10. PostTag (Join Table)
+// ============================================================================
+
+model PostTag {
+  postId String
+  tagId  String
+
+  // Relations
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
+  @@index([postId])
+  @@index([tagId])
+}
+
+// ============================================================================
+// 11. PostCategory (Join Table)
+// ============================================================================
+
+model PostCategory {
+  postId     String
+  categoryId String
+
+  // Relations
+  post     Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([postId, categoryId])
+  @@index([postId])
+  @@index([categoryId])
+}
+
+// ============================================================================
+// 12. MediaAsset
+// ============================================================================
+
+model MediaAsset {
+  id           String   @id @default(cuid())
+  siteId       String
+  folderId     String?
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  width        Int?
+  height       Int?
+  url          String
+  thumbnailUrl String?
+  alt          String?
+  caption      String?
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  // Relations
+  site       Site         @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  folder     MediaFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  uploadedBy User         @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  posts      Post[]       @relation("PostFeaturedImage")
+
+  @@index([siteId])
+  @@index([folderId])
+  @@index([uploadedById])
+  @@index([mimeType])
+  @@index([siteId, mimeType])
+}
+
+// ============================================================================
+// 13. MediaFolder
+// ============================================================================
+
+model MediaFolder {
+  id        String   @id @default(cuid())
+  siteId    String
+  parentId  String?
+  name      String
+  createdAt DateTime @default(now())
+
+  // Relations
+  site        Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  parent      MediaFolder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    MediaFolder[] @relation("FolderTree")
+  mediaAssets MediaAsset[]
+
+  @@unique([siteId, parentId, name])
+  @@index([siteId])
+  @@index([parentId])
+}
+
+// ============================================================================
+// 14. Comment
+// ============================================================================
+
+model Comment {
+  id          String        @id @default(cuid())
+  postId      String
+  parentId    String?
+  authorId    String?
+  authorName  String
+  authorEmail String
+  authorUrl   String?
+  content     String
+  status      CommentStatus @default(PENDING)
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Relations
+  post          Post                   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  parent        Comment?               @relation("CommentThread", fields: [parentId], references: [id], onDelete: SetNull)
+  children      Comment[]              @relation("CommentThread")
+  author        User?                  @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  moderationLog CommentModerationLog[]
+
+  @@index([postId])
+  @@index([parentId])
+  @@index([authorId])
+  @@index([status])
+  @@index([postId, status])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// 15. CommentModerationLog
+// ============================================================================
+
+model CommentModerationLog {
+  id          String   @id @default(cuid())
+  commentId   String
+  moderatorId String
+  action      String
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  // Relations
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  moderator User    @relation(fields: [moderatorId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
+  @@index([moderatorId])
+  @@index([action])
+}
+
+// ============================================================================
+// 16. Subscriber
+// ============================================================================
+
+model Subscriber {
+  id              String           @id @default(cuid())
+  siteId          String
+  email           String
+  name            String?
+  status          SubscriberStatus @default(ACTIVE)
+  subscribedAt    DateTime         @default(now())
+  unsubscribedAt  DateTime?
+  metadata        Json?
+
+  // Relations
+  site            Site             @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  newsletterSends NewsletterSend[]
+
+  @@unique([siteId, email])
+  @@index([siteId])
+  @@index([email])
+  @@index([status])
+  @@index([siteId, status])
+}
+
+// ============================================================================
+// 17. Newsletter
+// ============================================================================
+
+model Newsletter {
+  id          String           @id @default(cuid())
+  siteId      String
+  postId      String?
+  subject     String
+  htmlContent String
+  textContent String?
+  status      NewsletterStatus @default(DRAFT)
+  scheduledAt DateTime?
+  sentAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  // Relations
+  site  Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  post  Post?             @relation(fields: [postId], references: [id], onDelete: SetNull)
+  sends NewsletterSend[]
+
+  @@index([siteId])
+  @@index([postId])
+  @@index([status])
+  @@index([siteId, status])
+  @@index([scheduledAt])
+}
+
+// ============================================================================
+// 18. NewsletterSend
+// ============================================================================
+
+model NewsletterSend {
+  id           String     @id @default(cuid())
+  newsletterId String
+  subscriberId String
+  status       SendStatus @default(PENDING)
+  sentAt       DateTime?
+  openedAt     DateTime?
+  clickedAt    DateTime?
+  createdAt    DateTime   @default(now())
+
+  // Relations
+  newsletter Newsletter @relation(fields: [newsletterId], references: [id], onDelete: Cascade)
+  subscriber Subscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+
+  @@unique([newsletterId, subscriberId])
+  @@index([newsletterId])
+  @@index([subscriberId])
+  @@index([status])
+  @@index([newsletterId, status])
+}
+
+// ============================================================================
+// 19. PageView
+// ============================================================================
+
+model PageView {
+  id          String   @id @default(cuid())
+  siteId      String
+  postId      String?
+  path        String
+  referrer    String?
+  userAgent   String?
+  ipHash      String
+  sessionId   String
+  duration    Int?
+  scrollDepth Float?
+  createdAt   DateTime @default(now())
+
+  // Relations
+  site Site  @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  post Post? @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  @@index([siteId])
+  @@index([postId])
+  @@index([path])
+  @@index([sessionId])
+  @@index([createdAt])
+  @@index([siteId, createdAt])
+  @@index([siteId, path])
+  @@index([ipHash])
+}
+
+// ============================================================================
+// 20. SEOConfig
+// ============================================================================
+
+model SEOConfig {
+  id                 String   @id @default(cuid())
+  siteId             String   @unique
+  defaultTitle       String?
+  titleTemplate      String?  @default("%s | Site Name")
+  defaultDescription String?
+  defaultOgImage     String?
+  googleAnalyticsId  String?
+  robots             String?  @default("index, follow")
+  customHeadTags     String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId])
+}
+
+// ============================================================================
+// 21. Redirect
+// ============================================================================
+
+model Redirect {
+  id         String   @id @default(cuid())
+  siteId     String
+  fromPath   String
+  toPath     String
+  statusCode Int      @default(301)
+  createdAt  DateTime @default(now())
+
+  // Relations
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, fromPath])
+  @@index([siteId])
+  @@index([fromPath])
+  @@index([siteId, fromPath])
+}
+
+// ============================================================================
+// 22. APIKey
+// ============================================================================
+
+model APIKey {
+  id          String    @id @default(cuid())
+  siteId      String
+  name        String
+  keyHash     String    @unique
+  prefix      String
+  permissions Json      @default("[]")
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  // Relations
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId])
+  @@index([prefix])
+  @@index([keyHash])
+  @@index([expiresAt])
+}
